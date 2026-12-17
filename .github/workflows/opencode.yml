@@ -18,11 +18,22 @@
 #   - встроенный GITHUB_TOKEN в переменной GH_TOKEN даёт агенту разбор
 #     обращений, to-spec и to-tickets (issues: write), AGENT_GITHUB_TOKEN
 #     передаётся отдельно и используется для push веток и создания PR;
+#   - на PR действует бюджет: 3 допущенные попытки /oc суммарно для общих
+#     и построчных комментариев. Состояние хранится в истории Actions
+#     (прогоны помечены run-name oc-<номер>-<id>, её AGENT_GITHUB_TOKEN
+#     переписать не может), читается встроенным GITHUB_TOKEN с actions: read
+#     и проверяется ДО вызова модели. Отмены, тайм-ауты и Re-run расходуют
+#     попытку. При остановке отдельный шаг без модели публикует причину
+#     (limit_exhausted, timeout, infra, agent_failed), head SHA и ссылку
+#     на логи;
 #   - интерактивные вопросы агента запрещены через OPENCODE_CONFIG_CONTENT,
 #     доступ к файлам вне репозитория запрещён в opencode.json;
 #   - один активный прогон на issue/PR, тайм-аут прогона — 30 минут.
 
 name: opencode
+
+# Маркер для счётчика бюджета: номер PR/issue и id комментария.
+run-name: 'oc-${{ github.event.issue.number || github.event.pull_request.number }}-${{ github.event.comment.id }}'
 
 on:
   issue_comment:
@@ -34,6 +45,7 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
+  actions: read
 
 # Не больше одного активного прогона на issue или PR.
 # Новые вызовы ждут в очереди и не отменяют текущий.
@@ -72,18 +84,28 @@ jobs:
           ref: ${{ steps.guard.outputs.ref }}
           persist-credentials: false
 
+      - name: Budget check
+        id: budget
+        # Лимит действует только на PR; на обычных issue шаг пропускается.
+        if: steps.guard.outputs.should_run == 'true' && steps.guard.outputs.surface == 'pr'
+        env:
+          # Историю Actions читает встроенный GITHUB_TOKEN (actions: read).
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.guard.outputs.number }}
+        run: node .github/scripts/opencode-budget.mjs
+
       - name: Install Node 24.19.0
-        if: steps.guard.outputs.should_run == 'true'
+        if: steps.guard.outputs.should_run == 'true' && steps.budget.outputs.exhausted != 'true' && !failure()
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.19.0
 
       - name: Install OpenCode CLI
-        if: steps.guard.outputs.should_run == 'true'
+        if: steps.guard.outputs.should_run == 'true' && steps.budget.outputs.exhausted != 'true' && !failure()
         run: npm install --global @opencode/cli@2.5.1
 
       - name: Skills present
-        if: steps.guard.outputs.should_run == 'true'
+        if: steps.guard.outputs.should_run == 'true' && steps.budget.outputs.exhausted != 'true' && !failure()
         run: |
           set -eu
           for skill in to-spec to-tickets implement-spec; do
@@ -95,13 +117,13 @@ jobs:
           echo 'Skills to-spec, to-tickets, implement-spec are in place, opencode.json is valid'
 
       - name: Configure git identity
-        if: steps.guard.outputs.should_run == 'true'
+        if: steps.guard.outputs.should_run == 'true' && steps.budget.outputs.exhausted != 'true' && !failure()
         run: |
           git config user.name 'dmitrypopov31 (opencode agent)'
           git config user.email 'dmitrypopov31@users.noreply.github.com'
 
       - name: Run OpenCode agent
-        if: steps.guard.outputs.should_run == 'true'
+        if: steps.guard.outputs.should_run == 'true' && steps.budget.outputs.exhausted != 'true' && !failure()
         env:
           # Секреты доступны только этому шагу.
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
@@ -116,14 +138,30 @@ jobs:
         run: |
           # Git-креды из PAT: встроенный GITHUB_TOKEN не умеет push (contents: read).
           GH_TOKEN="$AGENT_GITHUB_TOKEN" gh auth setup-git
-          opencode run --standalone --auto --archived --format json --model opencode/deepseek-v4.1-flash "$(cat "$RUNNER_TEMP/opencode-prompt.md")" > "$RUNNER_TEMP/opencode-output.jsonl"
+          # Тайм-аут модели: 24 минуты, код 124 — причина остановки timeout.
+          set +e
+          timeout 24m opencode run --standalone --auto --archived --format json --model opencode/deepseek-v4.1-flash "$(cat "$RUNNER_TEMP/opencode-prompt.md")" > "$RUNNER_TEMP/opencode-output.jsonl"
+          code=$?
+          set -e
+          if [ "$code" -ne 0 ]; then
+            if [ "$code" -eq 124 ]; then
+              echo timeout > "$RUNNER_TEMP/oc-stop-reason"
+            else
+              echo agent_failed > "$RUNNER_TEMP/oc-stop-reason"
+            fi
+            exit "$code"
+          fi
 
       - name: Extract answer
-        if: steps.guard.outputs.should_run == 'true'
-        run: node .github/scripts/opencode-answer.mjs "$RUNNER_TEMP/opencode-output.jsonl" "$RUNNER_TEMP/opencode-answer.md"
+        if: steps.guard.outputs.should_run == 'true' && steps.budget.outputs.exhausted != 'true' && !failure()
+        run: |
+          if ! node .github/scripts/opencode-answer.mjs "$RUNNER_TEMP/opencode-output.jsonl" "$RUNNER_TEMP/opencode-answer.md"; then
+            echo agent_failed > "$RUNNER_TEMP/oc-stop-reason"
+            exit 1
+          fi
 
       - name: Publish answer
-        if: steps.guard.outputs.should_run == 'true'
+        if: steps.guard.outputs.should_run == 'true' && steps.budget.outputs.exhausted != 'true' && !failure()
         env:
           GH_TOKEN: ${{ github.token }}
           SURFACE: ${{ steps.guard.outputs.surface }}
@@ -135,15 +173,45 @@ jobs:
             gh issue comment "$NUMBER" --body-file "$RUNNER_TEMP/opencode-answer.md"
           fi
 
-      - name: Report failure
-        if: failure() && steps.guard.outputs.should_run == 'true'
+      - name: Classify stop
+        id: stop
+        # Отдельный шаг без модели: классифицирует причину остановки
+        # (limit_exhausted, timeout, agent_failed, infra) и берёт head SHA.
+        if: >-
+          always() && steps.guard.outputs.should_run == 'true' &&
+          (failure() || steps.budget.outputs.exhausted == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
           SURFACE: ${{ steps.guard.outputs.surface }}
           NUMBER: ${{ steps.guard.outputs.number }}
+          EXHAUSTED: ${{ steps.budget.outputs.exhausted }}
         run: |
-          if [ "$SURFACE" = 'pr' ]; then
-            gh pr comment "$NUMBER" --body "Прогон OpenCode завершился с ошибкой: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          set -eu
+          if [ "$EXHAUSTED" = 'true' ]; then
+            reason=limit_exhausted
+          elif [ -f "$RUNNER_TEMP/oc-stop-reason" ]; then
+            reason="$(cat "$RUNNER_TEMP/oc-stop-reason")"
           else
-            gh issue comment "$NUMBER" --body "Прогон OpenCode завершился с ошибкой: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            reason=infra
           fi
+          if [ "$SURFACE" = 'pr' ]; then
+            head_sha="$(gh pr view "$NUMBER" --json headRefOid --jq .headRefOid)"
+          else
+            head_sha="$(git rev-parse HEAD)"
+          fi
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Report stop
+        # Комментарий об остановке публикует GITHUB_TOKEN, а не агент:
+        # причина, head SHA и ссылка на логи.
+        if: >-
+          always() && steps.guard.outputs.should_run == 'true' &&
+          steps.stop.outputs.reason != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STOP_REASON: ${{ steps.stop.outputs.reason }}
+          SURFACE: ${{ steps.guard.outputs.surface }}
+          NUMBER: ${{ steps.guard.outputs.number }}
+          HEAD_SHA: ${{ steps.stop.outputs.head_sha }}
+        run: node .github/scripts/opencode-stop.mjs

@@ -1,0 +1,108 @@
+# Независимая браузерная проверка PR без ключа модели.
+#
+# Воркфлоу слушает открытие и обновление PR (opened, synchronize,
+# reopened) и проверяет в браузере два сценария: запись Встречи с темой
+# и запись без темы (спецификация темы Встречи). Прогон сверяет
+# github.event.pull_request.head.sha с git rev-parse HEAD и выкладывает
+# артефакт: результат, head SHA и трейс/скриншоты Playwright.
+#
+# Безопасность: ключ модели (OPENCODE_API_KEY) шагам не передаётся,
+# PAT не используется — проверка работает и на PR из fork.
+
+name: browser-check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+# Одна проверка на PR: новый push отменяет устаревшую.
+concurrency:
+  group: browser-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Verify head SHA
+        id: sha
+        env:
+          EVENT_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          head_sha="$(git rev-parse HEAD)"
+          if [ "$EVENT_SHA" != "$head_sha" ]; then
+            echo "SHA из события ($EVENT_SHA) не совпадает с HEAD ($head_sha)" >&2
+            exit 1
+          fi
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Install pinned tools with mise
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          cache: true
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Run browser check
+        id: check
+        continue-on-error: true
+        run: npx playwright test -c .github/browser-check/playwright.config.ts
+
+      - name: Collect artifact
+        if: always()
+        env:
+          HEAD_SHA: ${{ steps.sha.outputs.head_sha }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha }}
+          OUTCOME: ${{ steps.check.outcome }}
+          RUN_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          set -eu
+          mkdir -p browser-check-out
+          {
+            echo "# Браузерная проверка PR"
+            echo
+            echo "- PR: $RUN_URL"
+            echo "- Head SHA из события: $EVENT_SHA"
+            echo "- HEAD (git rev-parse HEAD): $HEAD_SHA"
+            echo "- Совпадение SHA: $([ "$EVENT_SHA" = "$HEAD_SHA" ] && echo yes || echo NO)"
+            echo "- Запись с темой и запись без темы: $OUTCOME"
+            echo "- Прогон CI: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > browser-check-out/result.md
+          # Трейсы и скриншоты уже лежат в browser-check-out/test-results
+          # (outputDir конфига), при успехе каталог может быть пуст.
+          if [ -n "$(ls -A browser-check-out 2>/dev/null)" ]; then
+            echo "Артефакт собран: $(ls -A browser-check-out | tr '\n' ' ')"
+          fi
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-check-${{ steps.sha.outputs.head_sha }}
+          path: browser-check-out
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Fail job if browser check failed
+        if: steps.check.outcome == 'failure'
+        run: |
+          echo "Браузерная проверка не прошла — детали в артефакте browser-check-${{ steps.sha.outputs.head_sha }}"
+          exit 1
