@@ -1,0 +1,194 @@
+# Регулярный аудит Lighthouse страницы записи агентом OpenCode.
+#
+# Ежедневно в 03:17 UTC (06:17 по Москве) поднимает приложение из
+# проверяемого коммита, собирает Lighthouse-отчёт страницы записи
+# (/booking) и передаёт его агенту на разбор. Агент определяет конкретные
+# находки, ищет существующие issue по стабильному идентификатору
+# audit:<страница>#<аудит> и создаёт issue только для новой проблемы;
+# краткий вывод публикуется в issue-журнале аудитов. Решение об
+# имплементации остаётся человеку (метка needs-triage).
+#
+# Ручной запуск — со вкладки Actions, с необязательным учебным режимом
+# (вход training): он оформляет заведомо учебную находку с меткой
+# `training` и префиксом «[учебный]» для проверки конвейера.
+# Расписание учебный режим не включает — плановый запуск только реальный.
+#
+# Права: только contents: read и issues: write. Аудит не пушит ветки и
+# не создаёт PR — AGENT_GITHUB_TOKEN ему не нужен.
+#
+# Отчёты лежат в $RUNNER_TEMP (вне рабочего дерева, в коммит не
+# попадают); исходный отчёт выкладывается артефактом Actions.
+# Недоступность приложения отмечается отдельным комментарием в журнале —
+# отдельно от результата «находок нет».
+
+name: opencode-audit
+
+on:
+  schedule:
+    - cron: '17 3 * * *' # 03:17 UTC = 06:17 по Москве, ежедневно
+  workflow_dispatch:
+    inputs:
+      training:
+        description: 'Учебный режим — воспроизводимая учебная находка (только для ручного запуска)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+# Один аудитор: ручной и плановый запуски не идут параллельно.
+concurrency:
+  group: opencode-audit
+  cancel-in-progress: false
+
+env:
+  OPENCODE_MODEL: opencode/deepseek-v4.1-flash
+  # Issue-журнал аудитов — место публикации кратких выводов.
+  JOURNAL_ISSUE: '11'
+  # Пиннинги аудита.
+  LIGHTHOUSE_VERSION: 13.9.0
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned tools with mise
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          cache: true
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Build frontend
+        run: npm run build
+
+      # Приложение из проверяемого коммита: команды сборки и запуска те же,
+      # что в CI (e2e-харнесс: реальный бэкенд с чистой временной базой и
+      # собранный фронтенд через vite preview). Если в репозитории задана
+      # переменная APP_URL, локальный запуск пропускается и проверяется она.
+      - name: Start app and wait for health
+        id: app
+        if: vars.APP_URL == ''
+        run: |
+          set -eu
+          node e2e/server.ts > "$RUNNER_TEMP/backend.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/backend.pid"
+          BACKEND_ORIGIN=http://127.0.0.1:8188 npm run preview --workspace @call-calendar/frontend -- --host 127.0.0.1 --port 4173 --strictPort > "$RUNNER_TEMP/frontend.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/frontend.pid"
+          for _ in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8188/api/health > /dev/null && curl -sf http://127.0.0.1:4173/booking > /dev/null; then
+              echo 'Приложение поднято, health-проверка пройдена'
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'Приложение недоступно' >&2
+          exit 1
+
+      - name: Seed meeting type
+        if: vars.APP_URL == ''
+        run: |
+          set -eu
+          curl -sf -X POST http://127.0.0.1:8188/api/meeting-types \
+            -H 'content-type: application/json' \
+            -d '{"title":"Консультация","description":"Разбор задачи","durationMinutes":30}' > /dev/null
+          echo 'Тип встречи для каталога создан'
+
+      - name: Run Lighthouse
+        id: lighthouse
+        env:
+          APP_URL_VAR: ${{ vars.APP_URL }}
+        run: |
+          set -eu
+          if [ -n "$APP_URL_VAR" ]; then
+            audit_url="$APP_URL_VAR"
+          else
+            audit_url="http://127.0.0.1:4173/booking"
+          fi
+          echo "audit_url=$audit_url" >> "$GITHUB_OUTPUT"
+          echo "AUDIT_URL=$audit_url" >> "$GITHUB_ENV"
+          CHROME_PATH="$(node -p "require('playwright-core').chromium.executablePath()")"
+          npx --yes "lighthouse@${LIGHTHOUSE_VERSION}" "$audit_url" \
+            --output=json \
+            --output-path="$RUNNER_TEMP/lighthouse-report.json" \
+            --chrome-flags="--headless=new --no-sandbox" \
+            --only-categories=performance,accessibility,best-practices,seo
+          test -s "$RUNNER_TEMP/lighthouse-report.json"
+
+      - name: Upload Lighthouse report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lighthouse-report-${{ github.run_id }}
+          path: ${{ runner.temp }}/lighthouse-report.json
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Prepare audit prompt
+        env:
+          AUDIT_URL: ${{ steps.lighthouse.outputs.audit_url }}
+          TRAINING: ${{ inputs.training == true }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ARTIFACT_NAME: lighthouse-report-${{ github.run_id }}
+        run: node .github/scripts/opencode-audit-prompt.mjs
+
+      - name: Run OpenCode agent
+        env:
+          # Аудиту хватает встроенного GITHUB_TOKEN (issues: write):
+          # только чтение репозитория и работа с issue, без push и PR.
+          GH_TOKEN: ${{ github.token }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          # Неинтерактивность и запрет правок: аудит только читает и
+          # регистрирует находки, реализацию оставляет человеку.
+          OPENCODE_CONFIG_CONTENT: '{"permissions":[{"action":"question","resource":"*","effect":"deny"},{"action":"edit","resource":"*","effect":"deny"}]}'
+        run: |
+          timeout 10m opencode run --standalone --auto --archived --format json --model opencode/deepseek-v4.1-flash "$(cat "$RUNNER_TEMP/opencode-audit-prompt.md")" > "$RUNNER_TEMP/opencode-output.jsonl"
+
+      - name: Extract agent summary
+        run: node .github/scripts/opencode-answer.mjs "$RUNNER_TEMP/opencode-output.jsonl" "$RUNNER_TEMP/opencode-answer.md"
+
+      - name: Save agent summary in Actions
+        env:
+          ARTIFACT_NAME: audit-summary-${{ github.run_id }}
+        run: |
+          set -eu
+          cat "$RUNNER_TEMP/opencode-answer.md"
+          {
+            echo '## Вывод агента аудита'
+            echo
+            cat "$RUNNER_TEMP/opencode-answer.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload agent summary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: audit-summary-${{ github.run_id }}
+          path: ${{ runner.temp }}/opencode-answer.md
+          retention-days: 30
+          if-no-files-found: error
+
+      # Недоступность приложения отмечается отдельно от «находок нет»:
+      # комментарий в журнал пишет сам воркфлоу, без модели.
+      - name: Report unavailable app
+        if: failure() && steps.app.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue comment "$JOURNAL_ISSUE" --body "Приложение недоступно, аудит не выполнен: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
+      - name: Report audit failure
+        if: failure() && steps.app.outcome != 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue comment "$JOURNAL_ISSUE" --body "Аудит прерван из-за ошибки CI (приложение было доступно): ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
