@@ -1,0 +1,55 @@
+# Проверка прав AGENT_GITHUB_TOKEN: агентский PAT должен уметь
+# пушить ветки в репозиторий. Запускается вручную (workflow_dispatch).
+#
+# Воркфлоу пушит пустую пробную ветку тем же способом, что и шаг запуска
+# агента (git-креды из PAT), убеждается, что ветка видна на remote,
+# и удаляет её. Значение секрета нигде не запрашивается и не выводится.
+
+name: agent-push-check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Probe push via AGENT_GITHUB_TOKEN
+        env:
+          AGENT_GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN }}
+        run: |
+          set -eu
+          branch="agent-token-probe-${GITHUB_RUN_ID}"
+          # Готовим git-креды из PAT — тем же способом, что шаг запуска агента.
+          GH_TOKEN="$AGENT_GITHUB_TOKEN" gh auth setup-git
+          # Скоупы классического PAT (fine-grained этот заголовок не отдаёт).
+          gh api user --method GET -i 2>/dev/null | grep -i '^x-oauth-scopes:' || echo 'x-oauth-scopes: нет (fine-grained PAT)'
+          git switch -c "$branch"
+          git commit --allow-empty -m "chore: probe AGENT_GITHUB_TOKEN push rights"
+          git push origin "$branch"
+          echo "Push ветки $branch выполнен через AGENT_GITHUB_TOKEN"
+
+      - name: Verify and cleanup
+        if: always()
+        env:
+          AGENT_GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN }}
+        run: |
+          set -eu
+          branch="agent-token-probe-${GITHUB_RUN_ID}"
+          ref="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
+          if [ -z "$ref" ]; then
+            echo "Ветка $branch не найдена на remote — push не прошёл" >&2
+            exit 1
+          fi
+          echo "Ветка видна на remote: $ref"
+          GH_TOKEN="$AGENT_GITHUB_TOKEN" git push origin --delete "$branch"
+          echo "Пробная ветка удалена, права push подтверждены"
