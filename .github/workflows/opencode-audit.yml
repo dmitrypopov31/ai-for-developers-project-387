@@ -67,6 +67,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install OpenCode CLI
+        run: npm install --global @opencode/cli@2.5.1
+
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
@@ -75,14 +78,15 @@ jobs:
 
       # Приложение из проверяемого коммита: команды сборки и запуска те же,
       # что в CI (e2e-харнесс: реальный бэкенд с чистой временной базой и
-      # собранный фронтенд через vite preview). Если в репозитории задана
-      # переменная APP_URL, локальный запуск пропускается и проверяется она.
+      # собранный фронтенд через vite preview). Часы сервера — реальные,
+      # иначе окно записи уйдёт от календаря браузера. Если задана переменная
+      # APP_URL, локальный запуск пропускается и проверяется она.
       - name: Start app and wait for health
         id: app
         if: vars.APP_URL == ''
         run: |
           set -eu
-          node e2e/server.ts > "$RUNNER_TEMP/backend.log" 2>&1 &
+          E2E_NOW="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" node e2e/server.ts > "$RUNNER_TEMP/backend.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/backend.pid"
           BACKEND_ORIGIN=http://127.0.0.1:8188 npm run preview --workspace @call-calendar/frontend -- --host 127.0.0.1 --port 4173 --strictPort > "$RUNNER_TEMP/frontend.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/frontend.pid"
@@ -118,7 +122,8 @@ jobs:
           fi
           echo "audit_url=$audit_url" >> "$GITHUB_OUTPUT"
           echo "AUDIT_URL=$audit_url" >> "$GITHUB_ENV"
-          CHROME_PATH="$(node -p "require('playwright-core').chromium.executablePath()")"
+          # export обязателен: без него npx-потомок переменную не видит.
+          export CHROME_PATH="$(node -p "require('playwright-core').chromium.executablePath()")"
           npx --yes "lighthouse@${LIGHTHOUSE_VERSION}" "$audit_url" \
             --output=json \
             --output-path="$RUNNER_TEMP/lighthouse-report.json" \
@@ -184,11 +189,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh issue comment "$JOURNAL_ISSUE" --body "Приложение недоступно, аудит не выполнен: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          gh issue comment "$JOURNAL_ISSUE" --body "Локальное приложение недоступно, аудит не выполнен: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 
       - name: Report audit failure
         if: failure() && steps.app.outcome != 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_URL_VAR: ${{ vars.APP_URL }}
         run: |
-          gh issue comment "$JOURNAL_ISSUE" --body "Аудит прерван из-за ошибки CI (приложение было доступно): ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          if [ -n "$APP_URL_VAR" ]; then
+            gh issue comment "$JOURNAL_ISSUE" --body "Аудит внешнего адреса ($APP_URL_VAR) не завершён — проверьте его доступность: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          else
+            gh issue comment "$JOURNAL_ISSUE" --body "Аудит прерван из-за ошибки CI (приложение было доступно): ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          fi

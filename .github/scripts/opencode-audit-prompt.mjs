@@ -73,7 +73,7 @@ const context = [
   `- Проверенный адрес: ${process.env.AUDIT_URL ?? 'неизвестен'}`,
   `- Коммит: ${process.env.GITHUB_SHA ?? 'неизвестен'}`,
   `- Прогон: ${process.env.RUN_URL ?? ''}`,
-  `- Полный исходный отчёт — артефакт ${process.env.ARTIFACT_NAME ?? 'lighthouse-report'} (вне репозитория).`,
+  `- Полный исходный отчёт выложен артефактом ${process.env.ARTIFACT_NAME ?? 'lighthouse-report'} для человека; скачивание артефакта тебе недоступно — разбор ведётся по данным ниже.`,
   `- Учебный режим: ${process.env.TRAINING === 'true' ? 'да' : 'нет'}`,
   '',
   '## Дистиллированный отчёт Lighthouse',
