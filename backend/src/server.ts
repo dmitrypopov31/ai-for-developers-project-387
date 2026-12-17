@@ -125,7 +125,7 @@ function parseCreateMeetingInput(body: unknown): ParsedMeetingInput {
     if (typeof topic !== 'string') {
       return { ok: false, message: 'Тема встречи должна быть строкой' }
     }
-    if (/[\r\n]/.test(topic)) {
+    if (/[\r\n\u2028\u2029]/.test(topic)) {
       return { ok: false, message: 'Тема встречи должна быть одной строкой без переносов строк' }
     }
     if (topic.length > MAX_TOPIC_LENGTH) {
