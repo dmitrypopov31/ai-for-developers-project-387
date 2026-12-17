@@ -22,6 +22,10 @@ export type CreateMeeting = {
     start: string;
     guestName: string;
     guestEmail: string;
+    /**
+     * Необязательная тема Встречи: одна строка до 200 символов.
+     */
+    topic?: string;
 };
 
 export type CreateMeetingType = {
@@ -51,6 +55,10 @@ export type Meeting = {
     end: string;
     guestName: string;
     guestEmail: string;
+    /**
+     * Тема Встречи от Гостя; null, если тема не указана.
+     */
+    topic: string | null;
 };
 
 /**

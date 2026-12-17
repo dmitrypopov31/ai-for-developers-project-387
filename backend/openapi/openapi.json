@@ -270,6 +270,11 @@
             "type": "string",
             "minLength": 3,
             "maxLength": 254
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Необязательная тема Встречи: одна строка до 200 символов."
           }
         },
         "description": "Тело создания Встречи. Длительность и `end` сервер берёт из Типа встречи, а не из запроса."
@@ -329,7 +334,8 @@
           "start",
           "end",
           "guestName",
-          "guestEmail"
+          "guestEmail",
+          "topic"
         ],
         "properties": {
           "id": {
@@ -352,6 +358,11 @@
           },
           "guestEmail": {
             "type": "string"
+          },
+          "topic": {
+            "type": "string",
+            "nullable": true,
+            "description": "Тема Встречи от Гостя; null, если тема не указана."
           }
         },
         "description": "Единая модель Встречи: подтверждение Гостя и список Владельца. `end` вычисляет сервер."

@@ -28,6 +28,7 @@ export interface Meeting {
   end: string
   guestName: string
   guestEmail: string
+  topic: string | null
 }
 
 /** Предстоящая Встреча: единая модель с данными Типа встречи из каталога. */
@@ -38,6 +39,7 @@ export interface UpcomingMeeting {
   end: string
   guestName: string
   guestEmail: string
+  topic: string | null
 }
 
 /** Данные новой Встречи после валидации: интервал уже вычислен из длительности Типа. */
@@ -47,6 +49,7 @@ export interface NewMeeting {
   end: string
   guestName: string
   guestEmail: string
+  topic: string | null
 }
 
 /** Хранилище: единственный источник Types и Встреч для фабрики сервера. */
@@ -79,7 +82,8 @@ const schema = `
     start TEXT NOT NULL,
     end TEXT NOT NULL,
     guest_name TEXT NOT NULL,
-    guest_email TEXT NOT NULL
+    guest_email TEXT NOT NULL,
+    topic TEXT
   )
 `
 
@@ -97,6 +101,7 @@ const toMeeting = (row: Record<string, SQLOutputValue>): Meeting => ({
   end: String(row.end),
   guestName: String(row.guest_name),
   guestEmail: String(row.guest_email),
+  topic: row.topic === null || row.topic === undefined ? null : String(row.topic),
 })
 
 /** SQLite-хранилище на встроенном драйвере node:sqlite. */
@@ -105,6 +110,14 @@ export function createSqliteStore(databasePath: string): MeetingTypeStore {
   mkdirSync(dirname(databasePath), { recursive: true })
   const db = new DatabaseSync(databasePath)
   db.exec(schema)
+
+  // Миграция уже существующей базы: старая таблица meetings создана без колонки topic.
+  const meetingColumns = db.prepare('PRAGMA table_info(meetings)').all() as Array<
+    Record<string, SQLOutputValue>
+  >
+  if (!meetingColumns.some((column) => column.name === 'topic')) {
+    db.exec('ALTER TABLE meetings ADD COLUMN topic TEXT')
+  }
 
   const insert = db.prepare(
     'INSERT INTO meeting_types (title, description, duration_minutes) VALUES (?, ?, ?)',
@@ -116,17 +129,17 @@ export function createSqliteStore(databasePath: string): MeetingTypeStore {
     'SELECT id, title, description, duration_minutes FROM meeting_types WHERE id = ?',
   )
   const selectMeetingsInRange = db.prepare(
-    'SELECT id, meeting_type_id, start, end, guest_name, guest_email FROM meetings WHERE start < @to AND end > @from ORDER BY start',
+    'SELECT id, meeting_type_id, start, end, guest_name, guest_email, topic FROM meetings WHERE start < @to AND end > @from ORDER BY start',
   )
   const insertMeeting = db.prepare(
-    'INSERT INTO meetings (meeting_type_id, start, end, guest_name, guest_email) VALUES (?, ?, ?, ?, ?)',
+    'INSERT INTO meetings (meeting_type_id, start, end, guest_name, guest_email, topic) VALUES (?, ?, ?, ?, ?, ?)',
   )
   const selectAllMeetings = db.prepare(
-    'SELECT id, meeting_type_id, start, end, guest_name, guest_email FROM meetings ORDER BY id',
+    'SELECT id, meeting_type_id, start, end, guest_name, guest_email, topic FROM meetings ORDER BY id',
   )
   /** Предстоящие: `start >= nowIso`, Тип — соединением с каталогом. */
   const selectUpcomingMeetings = db.prepare(
-    `SELECT m.id, m.start, m.end, m.guest_name, m.guest_email,
+    `SELECT m.id, m.start, m.end, m.guest_name, m.guest_email, m.topic,
             t.id AS type_id, t.title AS type_title, t.duration_minutes AS type_duration_minutes
      FROM meetings m
      JOIN meeting_types t ON t.id = m.meeting_type_id
@@ -147,6 +160,7 @@ export function createSqliteStore(databasePath: string): MeetingTypeStore {
     end: String(row.end),
     guestName: String(row.guest_name),
     guestEmail: String(row.guest_email),
+    topic: row.topic === null || row.topic === undefined ? null : String(row.topic),
   })
 
   return {
@@ -171,6 +185,7 @@ export function createSqliteStore(databasePath: string): MeetingTypeStore {
     async createMeeting(input) {
       // ADR-0002: транзакция записи открыта ДО проверки пересечений —
       // одновременные запросы не дают двойного бронирования.
+      const topic = input.topic ?? null
       db.exec('BEGIN IMMEDIATE')
       let inserted = false
       try {
@@ -184,9 +199,10 @@ export function createSqliteStore(databasePath: string): MeetingTypeStore {
           input.end,
           input.guestName,
           input.guestEmail,
+          topic,
         )
         inserted = true
-        return { id: Number(result.lastInsertRowid), ...input }
+        return { id: Number(result.lastInsertRowid), ...input, topic }
       } finally {
         db.exec(inserted ? 'COMMIT' : 'ROLLBACK')
       }
