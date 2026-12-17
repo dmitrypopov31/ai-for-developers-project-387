@@ -11,5 +11,12 @@
         "url": "https://mcp.railway.com"
       }
     }
-  }
+  },
+  "permissions": [
+    {
+      "action": "external_directory",
+      "resource": "*",
+      "effect": "deny"
+    }
+  ]
 }
