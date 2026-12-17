@@ -15,8 +15,9 @@
 #     промпта, без подстановки в команды оболочки;
 #   - OPENCODE_API_KEY и AGENT_GITHUB_TOKEN передаются только шагу запуска
 #     агента; значения секретов нигде не запрашиваются и не выводятся;
-#   - встроенный GITHUB_TOKEN используется для комментариев и работы
-#     с issue/PR, AGENT_GITHUB_TOKEN — для push веток и создания PR агентом;
+#   - встроенный GITHUB_TOKEN в переменной GH_TOKEN даёт агенту разбор
+#     обращений, to-spec и to-tickets (issues: write), AGENT_GITHUB_TOKEN
+#     передаётся отдельно и используется для push веток и создания PR;
 #   - интерактивные вопросы агента запрещены через OPENCODE_CONFIG_CONTENT,
 #     доступ к файлам вне репозитория запрещён в opencode.json;
 #   - один активный прогон на issue/PR, тайм-аут прогона — 30 минут.
@@ -104,11 +105,17 @@ jobs:
         env:
           # Секреты доступны только этому шагу.
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-          GH_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN }}
+          # Встроенный GITHUB_TOKEN: разбор обращений, to-spec и to-tickets —
+          # чтение репозитория и работа с issue (issues: write).
+          GH_TOKEN: ${{ github.token }}
+          # Отдельный PAT: push веток и создание PR в implement-spec.
+          # Для git-операций агент использует его явно, а не через GH_TOKEN.
+          AGENT_GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN }}
           # Неинтерактивный режим: вопросы агенту запрещены.
           OPENCODE_CONFIG_CONTENT: '{"permissions":[{"action":"question","resource":"*","effect":"deny"}]}'
         run: |
-          gh auth setup-git
+          # Git-креды из PAT: встроенный GITHUB_TOKEN не умеет push (contents: read).
+          GH_TOKEN="$AGENT_GITHUB_TOKEN" gh auth setup-git
           opencode run --standalone --auto --archived --format json --model opencode/deepseek-v4.1-flash "$(cat "$RUNNER_TEMP/opencode-prompt.md")" > "$RUNNER_TEMP/opencode-output.jsonl"
 
       - name: Extract answer
