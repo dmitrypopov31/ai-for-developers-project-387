@@ -71,6 +71,7 @@ describe('Страница Владельца', () => {
         end: '2026-12-15T09:30:00Z',
         guestName: 'Иван',
         guestEmail: 'ivan@example.com',
+        topic: 'Обсудить проект',
       },
       {
         id: 2,
@@ -79,6 +80,7 @@ describe('Страница Владельца', () => {
         end: '2026-12-15T10:15:00Z',
         guestName: 'Мария',
         guestEmail: 'maria@example.com',
+        topic: null,
       },
     ]
     mocks.listMeetings.mockResolvedValue({ data: meetings })
@@ -101,6 +103,10 @@ describe('Страница Владельца', () => {
     expect(screen.queryByText(/2026-12-15T/)).toBeNull()
     expect(screen.getByText('Иван, ivan@example.com')).toBeTruthy()
     expect(screen.getByText('Мария, maria@example.com')).toBeTruthy()
+
+    // Тема показывается рядом с записью; для Встречи без темы — «Без темы».
+    expect(screen.getByText(/Обсудить проект/)).toBeTruthy()
+    expect(screen.getByText(/Без темы/)).toBeTruthy()
   })
 
   it('создаёт Тип встречи через форму и обновляет список', async () => {

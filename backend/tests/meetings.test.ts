@@ -54,6 +54,7 @@ describe('meetings API', () => {
       end: day(15, '09:20:00'),
       guestName: 'Анна',
       guestEmail: 'anna@example.com',
+      topic: null,
     })
   })
 

@@ -2,12 +2,11 @@ import { expect, test } from '@playwright/test'
 import { client, createMeetingType, listMeetingTypes, listMeetings } from '@call-calendar/api'
 import { BACKEND_URL, FIXED_NOW } from '../fixed-clock.ts'
 
-// Единственный сценарий e2e-дымa: Гость проходит поток записи целиком
+// Сквозные сценарии: Гость проходит поток записи целиком
 // против реального бэкенда и собранного фронтенда. Моков API нет —
 // браузер общается с настоящим сервером через прокси vite preview.
 
 const seedType = { title: 'Консультация', description: 'Разбор задачи', durationMinutes: 30 }
-const guest = { name: 'Мария', email: 'maria@example.com' }
 
 // Каталогу нужен один Тип встречи — создаём его настоящим API до сценария.
 // Идемпотентно: при повторном использовании уже поднятого сервера не дублируем.
@@ -20,7 +19,9 @@ test.beforeAll(async () => {
   }
 })
 
-test('Гость выбирает Тип, день и Слот и видит подтверждение записи', async ({ page }) => {
+test('Гость записывает Встречу с темой и видит её на подтверждении и в списке Владельца', async ({
+  page,
+}) => {
   // Часы браузера фиксированы тем же «сейчас», что и на сервере, —
   // окно 14 дней и Слоты детерминированы.
   await page.clock.install({ time: new Date(FIXED_NOW) })
@@ -41,27 +42,63 @@ test('Гость выбирает Тип, день и Слот и видит п�
   await expect(page.getByText('09:30–10:00')).toBeVisible()
   await page.getByRole('button', { name: 'Записаться' }).click()
 
-  // Модальное окно: имя и email, подтверждение записи.
+  // Модальное окно: имя, email и тема, подтверждение записи.
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText('ср, 16 дек. · 09:30–10:00')).toBeVisible()
-  await dialog.getByLabel('Имя').fill(guest.name)
-  await dialog.getByLabel('Email').fill(guest.email)
+  await dialog.getByLabel('Имя').fill('Мария')
+  await dialog.getByLabel('Email').fill('maria@example.com')
+  await dialog.getByLabel('Тема').fill('Обсудить задачу')
   await dialog.getByRole('button', { name: 'Записаться' }).click()
 
-  // Подтверждение на экране: Тип, день, интервал и данные Гостя.
+  // Подтверждение на экране: Тип, день, интервал, тема и данные Гостя.
   await expect(page.getByRole('heading', { name: 'Вы записаны!' })).toBeVisible()
   await expect(page.getByText('Консультация · ср, 16 дек. · 09:30–10:00')).toBeVisible()
-  await expect(page.getByText(`${guest.name} · ${guest.email}`)).toBeVisible()
+  await expect(page.getByText('Тема: Обсудить задачу')).toBeVisible()
+  await expect(page.getByText('Мария · maria@example.com')).toBeVisible()
 
   // Встреча дошла до настоящего хранилища — проверяем через реальный API.
   const { data: meetings } = await listMeetings()
   expect(
     meetings?.some(
       (meeting) =>
-        meeting.guestName === guest.name &&
-        meeting.guestEmail === guest.email &&
+        meeting.guestName === 'Мария' &&
+        meeting.guestEmail === 'maria@example.com' &&
         meeting.start === '2026-12-16T09:30:00.000Z' &&
-        meeting.end === '2026-12-16T10:00:00.000Z',
+        meeting.end === '2026-12-16T10:00:00.000Z' &&
+        meeting.topic === 'Обсудить задачу',
     ),
   ).toBe(true)
+})
+
+test('Гость записывает Встречу без темы и видит «Без темы» на подтверждении', async ({ page }) => {
+  await page.clock.install({ time: new Date(FIXED_NOW) })
+  await page.goto('/booking')
+
+  await page.getByRole('button', { name: 'Консультация · 30 мин' }).click()
+  await expect(page.getByText('вт, 15 дек.')).toBeVisible()
+
+  // Другой свободный Слот на завтра — не пересекается со сценарием с темой.
+  await page.getByRole('button', { name: '10:00' }).click()
+  await expect(page.getByText('10:00–10:30')).toBeVisible()
+  await page.getByRole('button', { name: 'Записаться' }).click()
+
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Имя').fill('Пётр')
+  await dialog.getByLabel('Email').fill('petr@example.com')
+  // Поле «Тема» не заполняем: запись без темы должна быть доступна.
+  await expect(dialog.getByLabel('Тема')).toHaveValue('')
+  await dialog.getByRole('button', { name: 'Записаться' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Вы записаны!' })).toBeVisible()
+  await expect(page.getByText('Тема: Без темы')).toBeVisible()
+  await expect(page.getByText('Пётр · petr@example.com')).toBeVisible()
+
+  const { data: meetings } = await listMeetings()
+  const created = meetings?.find(
+    (meeting) =>
+      meeting.guestName === 'Пётр' &&
+      meeting.guestEmail === 'petr@example.com' &&
+      meeting.start === '2026-12-15T10:00:00.000Z',
+  )
+  expect(created?.topic).toBeNull()
 })

@@ -43,6 +43,7 @@ describe('meetings list API', () => {
       end: day(14, '09:30:00'),
       guestName: 'Ольга',
       guestEmail: 'olga@example.com',
+      topic: null,
     })
 
     const { data, response } = await listMeetings({ throwOnError: true })
@@ -58,6 +59,7 @@ describe('meetings list API', () => {
       end: day(14, '12:20:00'),
       guestName: 'Пётр',
       guestEmail: 'petr@example.com',
+      topic: null,
     })
 
     const { data } = await listMeetings({ throwOnError: true })
@@ -70,6 +72,7 @@ describe('meetings list API', () => {
       end: day(14, '12:20:00'),
       guestName: 'Пётр',
       guestEmail: 'petr@example.com',
+      topic: null,
     })
   })
 
@@ -114,6 +117,7 @@ describe('meetings list API', () => {
         end: day(14, '12:20:00'),
         guestName: 'Пётр',
         guestEmail: 'petr@example.com',
+        topic: null,
       },
       {
         id: expect.any(Number),
@@ -122,6 +126,7 @@ describe('meetings list API', () => {
         end: day(15, '09:30:00'),
         guestName: 'Анна',
         guestEmail: 'anna@example.com',
+        topic: null,
       },
       {
         id: expect.any(Number),
@@ -130,6 +135,7 @@ describe('meetings list API', () => {
         end: day(17, '11:00:00'),
         guestName: 'Иван',
         guestEmail: 'ivan@example.com',
+        topic: null,
       },
       {
         id: expect.any(Number),
@@ -138,6 +144,7 @@ describe('meetings list API', () => {
         end: day(20, '15:20:00'),
         guestName: 'Мария',
         guestEmail: 'maria@example.com',
+        topic: null,
       },
     ])
   })

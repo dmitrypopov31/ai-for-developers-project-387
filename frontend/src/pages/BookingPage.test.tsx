@@ -69,6 +69,7 @@ beforeEach(() => {
         end,
         guestName: body.guestName,
         guestEmail: body.guestEmail,
+        topic: body.topic ?? null,
       },
       error: undefined,
     })
@@ -285,6 +286,11 @@ describe('Страница записи', () => {
     const submit = screen.getByRole('button', { name: 'Записаться' })
     expect(submit.hasAttribute('disabled')).toBe(true)
 
+    // Тема необязательна: подпись и подсказка есть, добавлять её для отправки не нужно.
+    const topic = screen.getByLabelText('Тема')
+    expect(topic.getAttribute('maxlength')).toBe('200')
+    expect(screen.getByText(/необязательн/i)).toBeTruthy()
+
     fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Мария' } })
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'maria@example.com' } })
     expect(submit.hasAttribute('disabled')).toBe(false)
@@ -302,13 +308,113 @@ describe('Страница записи', () => {
       })
     })
 
-    // Подтверждение: панель успеха с деталями Встречи
+    // Подтверждение: панель успеха с деталями Встречи и «Без темы».
     expect(await screen.findByRole('heading', { level: 2, name: 'Вы записаны!' })).toBeTruthy()
     expect(screen.getByText('Консультация · ср, 16 дек. · 10:00–11:00')).toBeTruthy()
     expect(screen.getByText('Мария · maria@example.com')).toBeTruthy()
+    expect(screen.getByText(/Без темы/)).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Записать ещё' }))
     expect(screen.queryByRole('heading', { level: 2, name: 'Вы записаны!' })).toBeNull()
+  })
+
+  it('передаёт тему при записи и показывает её на экране подтверждения', async () => {
+    render(
+      <MemoryRouter>
+        <BookingPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '10:00' }).hasAttribute('disabled')).toBe(false)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '10:00' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Записаться' }))
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Мария' } })
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'maria@example.com' } })
+    fireEvent.change(screen.getByLabelText('Тема'), { target: { value: 'Обсудить договор' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Записаться' }))
+
+    await waitFor(() => {
+      expect(createMeeting).toHaveBeenCalledWith({
+        body: {
+          meetingTypeId: 1,
+          start: '2026-12-15T10:00:00.000Z',
+          guestName: 'Мария',
+          guestEmail: 'maria@example.com',
+          topic: 'Обсудить договор',
+        },
+      })
+    })
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'Вы записаны!' })).toBeTruthy()
+    expect(screen.getByText(/Обсудить договор/)).toBeTruthy()
+    expect(screen.getByText('Знакомство · вт, 15 дек. · 10:00–10:30')).toBeTruthy()
+    expect(screen.getByText('Мария · maria@example.com')).toBeTruthy()
+  })
+
+  it('не передаёт пустую или пробельную тему и показывает «Без темы»', async () => {
+    render(
+      <MemoryRouter>
+        <BookingPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '10:00' }).hasAttribute('disabled')).toBe(false)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '10:00' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Записаться' }))
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Мария' } })
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'maria@example.com' } })
+    fireEvent.change(screen.getByLabelText('Тема'), { target: { value: '   ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Записаться' }))
+
+    await waitFor(() => {
+      expect(createMeeting).toHaveBeenCalledWith({
+        body: {
+          meetingTypeId: 1,
+          start: '2026-12-15T10:00:00.000Z',
+          guestName: 'Мария',
+          guestEmail: 'maria@example.com',
+        },
+      })
+    })
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'Вы записаны!' })).toBeTruthy()
+    expect(screen.getByText(/Без темы/)).toBeTruthy()
+  })
+
+  it('показывает сообщение 422 о некорректной теме и не показывает подтверждение', async () => {
+    render(
+      <MemoryRouter>
+        <BookingPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '10:00' }).hasAttribute('disabled')).toBe(false)
+    })
+
+    vi.mocked(createMeeting).mockResolvedValueOnce({
+      data: undefined,
+      error: { message: 'Тема встречи не должна превышать 200 символов' },
+      response: new Response(null, { status: 422 }),
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '10:00' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Записаться' }))
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Мария' } })
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'maria@example.com' } })
+    fireEvent.change(screen.getByLabelText('Тема'), { target: { value: 'Тема' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Записаться' }))
+
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.getByText('Тема встречи не должна превышать 200 символов')).toBeTruthy()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Вы записаны!' })).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('при конфликте 409 показывает понятное сообщение и перерисовывает календарь', async () => {
@@ -334,15 +440,29 @@ describe('Страница записи', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Записаться' }))
     fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Мария' } })
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'maria@example.com' } })
+    fireEvent.change(screen.getByLabelText('Тема'), { target: { value: 'Тема при конфликте' } })
     fireEvent.click(screen.getByRole('button', { name: 'Записаться' }))
+
+    await waitFor(() => {
+      expect(createMeeting).toHaveBeenCalledWith({
+        body: {
+          meetingTypeId: 1,
+          start: '2026-12-15T10:00:00.000Z',
+          guestName: 'Мария',
+          guestEmail: 'maria@example.com',
+          topic: 'Тема при конфликте',
+        },
+      })
+    })
 
     // понятное сообщение о конфликте
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.getByText('Это время уже занято. Выберите другой слот')).toBeTruthy()
 
-    // модальное окно закрыто, выделение сброшено
+    // модальное окно закрыто, выделение сброшено, подтверждения нет
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByText('10:00–10:30')).toBeNull()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Вы записаны!' })).toBeNull()
 
     // календарь перерисован: 10:00 теперь занят, 09:30 остался свободен
     await waitFor(() => {
