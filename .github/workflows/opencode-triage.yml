@@ -1,0 +1,112 @@
+# Автоматический предварительный триаж новых обращений.
+#
+# Воркфлоу слушает открытие issue (issues: opened). Обращение от
+# dmitrypopov31 с меткой needs-triage запускает агента OpenCode
+# (модель opencode/deepseek-v4.1-flash). Агент сверяет обращение
+# с существующим приложением, публикует уточняющие вопросы при
+# нехватке данных и оставляет решение об имплементации человеку:
+# метки готовности не выставляет, код не меняет.
+#
+# Фильтрация до запуска модели:
+#   - только обращения от dmitrypopov31, авторы-боты игнорируются —
+#     тикеты, созданные самим агентом через GITHUB_TOKEN
+#     (github-actions), автотриаж не запускают;
+#   - только метка needs-triage: готовые тикеты (ready-for-agent,
+#     ready-for-human) пропускаются даже при ручном создании.
+#
+# Безопасность:
+#   - текст обращения передаётся агенту только как данные через файл
+#     промпта, без подстановки в команды оболочки;
+#   - OPENCODE_API_KEY передаётся только шагу запуска агента,
+#     значения секретов нигде не запрашиваются и не выводятся;
+#   - встроенный GITHUB_TOKEN (contents: read, issues: write) —
+#     чтение репозитория и публикация комментария; PAT не нужен:
+#     триаж не пушит ветки и не создаёт PR;
+#   - интерактивные вопросы агента запрещены через OPENCODE_CONFIG_CONTENT,
+#     доступ к файлам вне репозитория запрещён в opencode.json;
+#   - один активный прогон на issue, тайм-аут прогона — 15 минут.
+
+name: opencode-triage
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+# Не больше одного активного прогона на issue.
+concurrency:
+  group: opencode-triage-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+env:
+  OPENCODE_MODEL: opencode/deepseek-v4.1-flash
+
+jobs:
+  triage:
+    # Фильтр до выделения раннера: автор, не бот, needs-triage,
+    # без готовых состояний.
+    if: >-
+      github.event.issue.user.login == 'dmitrypopov31' &&
+      github.event.issue.user.type != 'Bot' &&
+      contains(github.event.issue.labels.*.name, 'needs-triage') &&
+      !contains(github.event.issue.labels.*.name, 'ready-for-agent') &&
+      !contains(github.event.issue.labels.*.name, 'ready-for-human')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Node 24.19.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.19.0
+
+      - name: Install OpenCode CLI
+        run: npm install --global @opencode/cli@2.5.1
+
+      - name: Skills present
+        run: |
+          set -eu
+          file=".agents/skills/triage/SKILL.md"
+          test -f "$file"
+          grep -q '^description:' "$file"
+          node -e 'JSON.parse(require("fs").readFileSync("opencode.json", "utf8"))'
+          echo 'Skill triage is in place, opencode.json is valid'
+
+      - name: Prepare triage prompt
+        run: node .github/scripts/opencode-triage-prompt.mjs
+
+      - name: Run OpenCode agent
+        env:
+          # Секрет доступен только этому шагу.
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          # Встроенный GITHUB_TOKEN: чтение репозитория и работа с issue
+          # (issues: write). PAT не нужен: триаж не пушит и не создаёт PR.
+          GH_TOKEN: ${{ github.token }}
+          # Неинтерактивный режим: вопросы агенту запрещены.
+          OPENCODE_CONFIG_CONTENT: '{"permissions":[{"action":"question","resource":"*","effect":"deny"}]}'
+        run: |
+          opencode run --standalone --auto --archived --format json --model opencode/deepseek-v4.1-flash "$(cat "$RUNNER_TEMP/opencode-triage-prompt.md")" > "$RUNNER_TEMP/opencode-output.jsonl"
+
+      - name: Extract answer
+        run: node .github/scripts/opencode-answer.mjs "$RUNNER_TEMP/opencode-output.jsonl" "$RUNNER_TEMP/opencode-answer.md"
+
+      - name: Publish answer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: gh issue comment "$NUMBER" --body-file "$RUNNER_TEMP/opencode-answer.md"
+
+      - name: Report failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh issue comment "$NUMBER" --body "Автоматический триаж завершился с ошибкой: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
