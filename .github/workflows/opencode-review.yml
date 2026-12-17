@@ -1,0 +1,108 @@
+# Авторевью pull request агентом OpenCode.
+#
+# Воркфлоу слушает открытие и обновление PR (opened, synchronize,
+# reopened) и запускает агента-ревьюера (модель opencode/deepseek-v4.1-flash),
+# который сверяет diff с критериями REVIEW.md, спецификацией, тикетами,
+# подтверждением человека и доступным CI.
+#
+# Допуск:
+#   - голова PR принадлежит этому репозиторию (ветки владельца и ветки,
+#     запушенные агентом через AGENT_GITHUB_TOKEN), PR из fork пропускаются
+#     целиком — секрет модели им не передаётся;
+#   - авторы-боты (например, release-please) не ревьюются автоматом.
+#
+# Безопасность:
+#   - ревьюер работает только на чтение: правки файлов и все команды
+#     оболочки, кроме чтения GitHub и Git, запрещены через
+#     OPENCODE_CONFIG_CONTENT;
+#   - итоговый текст публикует отдельный шаг через встроенный GITHUB_TOKEN,
+#     сам агент комментариев не пишет;
+#   - текст PR передаётся агенту только как данные через файл промпта;
+#   - не больше одного ревью на PR: новый push отменяет устаревший прогон
+#     (concurrency по номеру PR), тайм-аут прогона — 20 минут.
+
+name: opencode-review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  issues: read
+  actions: read
+  checks: read
+  statuses: read
+  pull-requests: write
+
+# Один прогон ревью на PR: новый push отменяет устаревшее ревью.
+concurrency:
+  group: opencode-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  OPENCODE_MODEL: opencode/deepseek-v4.1-flash
+
+jobs:
+  review:
+    # Голова PR — ветка этого репозитория (не fork), автор — не бот.
+    if: >-
+      github.event.pull_request.user.type != 'Bot' &&
+      github.event.pull_request.head.repo.fork == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Install Node 24.19.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.19.0
+
+      - name: Install OpenCode CLI
+        run: npm install --global @opencode/cli@2.5.1
+
+      - name: Review criteria present
+        run: |
+          set -eu
+          test -f REVIEW.md
+          node -e 'JSON.parse(require("fs").readFileSync("opencode.json", "utf8"))'
+          echo 'REVIEW.md is in place, opencode.json is valid'
+
+      - name: Prepare review prompt
+        run: node .github/scripts/opencode-review-prompt.mjs
+
+      - name: Run reviewer
+        env:
+          # Секрет доступен только этому шагу и только для PR из этого репозитория:
+          # PR из fork отсечены фильтром job-а выше.
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          # Встроенный GITHUB_TOKEN: diff, issue, CI — только чтение.
+          GH_TOKEN: ${{ github.token }}
+          # Ревьюер не редактирует и не публикует: правки запрещены,
+          # из оболочки доступны только команды чтения GitHub и Git.
+          OPENCODE_CONFIG_CONTENT: '{"permissions":[{"action":"edit","resource":"*","effect":"deny"},{"action":"question","resource":"*","effect":"deny"},{"action":"webfetch","resource":"*","effect":"deny"},{"action":"websearch","resource":"*","effect":"deny"},{"action":"external_directory","resource":"*","effect":"deny"},{"action":"shell","resource":"*","effect":"deny"},{"action":"shell","resource":"git status *","effect":"allow"},{"action":"shell","resource":"git diff *","effect":"allow"},{"action":"shell","resource":"git log *","effect":"allow"},{"action":"shell","resource":"git show *","effect":"allow"},{"action":"shell","resource":"gh pr view *","effect":"allow"},{"action":"shell","resource":"gh pr diff *","effect":"allow"},{"action":"shell","resource":"gh pr checks *","effect":"allow"},{"action":"shell","resource":"gh issue view *","effect":"allow"},{"action":"shell","resource":"gh issue list *","effect":"allow"},{"action":"shell","resource":"gh run list *","effect":"allow"},{"action":"shell","resource":"gh run view *","effect":"allow"}]}'
+        run: |
+          timeout 15m opencode run --standalone --auto --archived --format json --model opencode/deepseek-v4.1-flash "$(cat "$RUNNER_TEMP/opencode-review-prompt.md")" > "$RUNNER_TEMP/opencode-output.jsonl"
+
+      - name: Extract review
+        run: node .github/scripts/opencode-answer.mjs "$RUNNER_TEMP/opencode-output.jsonl" "$RUNNER_TEMP/opencode-answer.md"
+
+      - name: Publish review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: gh pr comment "$NUMBER" --body-file "$RUNNER_TEMP/opencode-answer.md"
+
+      - name: Report failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr comment "$NUMBER" --body "Авторевью завершилось с ошибкой: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
