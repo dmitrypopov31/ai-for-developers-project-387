@@ -1,0 +1,52 @@
+.container {
+  max-width: 42rem;
+  margin: 6rem auto;
+  padding: 0 1.5rem;
+}
+
+.subtitle {
+  color: #6b7280;
+}
+
+.cta {
+  display: inline-block;
+  margin: 0 0 2rem;
+  padding: 0.75rem 1.5rem;
+  border-radius: 0.5rem;
+  background: #2563eb;
+  color: #fff;
+  text-decoration: none;
+}
+
+.cta:hover {
+  background: #1d4ed8;
+}
+
+.health {
+  display: inline-block;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+}
+
+.health[data-state='ok'] {
+  color: #16a34a;
+}
+
+.health[data-state='error'] {
+  color: #dc2626;
+}
+
+.health[data-state='loading'] {
+  color: #6b7280;
+}
+
+.owner-form label {
+  display: block;
+  margin: 0 0 1rem;
+}
+
+.owner-form .form-error,
+.owner-error {
+  color: #dc2626;
+}

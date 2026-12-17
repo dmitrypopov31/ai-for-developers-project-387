@@ -1,0 +1,26 @@
+amends "hk:/Config.pkl"
+
+import "hk:/Builtins.pkl"
+
+min_hk_version = "2.16.0"
+
+// Быстрые проверки на staged-файлах при коммите (pre-commit)
+// и на весь проект при пуше (pre-push).
+steps {
+  ["trailing_whitespace"] = Builtins.trailing_whitespace
+  ["newlines"] = Builtins.newlines
+  ["oxlint"] = (Builtins.ox_lint) {
+    // Сгенерированный SDK и артефакты линтить не нужно.
+    exclude = List("packages/api/**", "frontend/dist/**")
+  }
+}
+
+hooks {
+  ["pre-push"] {
+    steps {
+      ["check"] {
+        check = "mise run check"
+      }
+    }
+  }
+}

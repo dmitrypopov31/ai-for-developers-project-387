@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Build output
+frontend/dist/
+
+# Test coverage
+coverage/
+
+# Playwright e2e artifacts
+test-results/
+playwright-report/
+
+# Local hk overrides
+hk.local.pkl
+
+# Environment
+.env
+
+# Local SQLite database
+*.db
+
+# Logs
+*.log
+
+# OS
+.DS_Store

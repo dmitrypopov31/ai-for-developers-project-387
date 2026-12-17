@@ -1,0 +1,98 @@
+name: docker
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - Dockerfile
+      - compose.yaml
+      - .github/workflows/docker.yml
+
+jobs:
+  build-and-persistence:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Сборка образа
+        run: docker compose build
+
+      - name: Запуск контейнера
+        run: docker compose up -d
+
+      - name: Ожидание готовности API
+        run: timeout 60 bash -c 'until curl -sf http://localhost:8080/api/health >/dev/null; do sleep 2; done'
+
+      - name: Тип встречи и запись на Встречу через API
+        id: book
+        run: |
+          TYPE=$(curl -sf -X POST http://localhost:8080/api/meeting-types \
+            -H 'Content-Type: application/json' \
+            -d '{"title":"Docker CI","description":"проверка персистентности","durationMinutes":30}')
+          TYPE_ID=$(echo "$TYPE" | jq -r '.id')
+          DATE=$(date -u -d tomorrow +%F)
+          START=$(curl -sf "http://localhost:8080/api/meeting-types/$TYPE_ID/slots?date=$DATE" | jq -r '.slots[0]')
+          if [ -z "$START" ] || [ "$START" = "null" ]; then
+            echo "нет свободных слотов на $DATE" >&2
+            exit 1
+          fi
+          BODY=$(jq -n --argjson t "$TYPE_ID" --arg s "$START" \
+            '{meetingTypeId: $t, start: $s, guestName: "CI Гость", guestEmail: "ci@example.com"}')
+          curl -sf -X POST http://localhost:8080/api/meetings \
+            -H 'Content-Type: application/json' -d "$BODY" >/dev/null
+          echo "start=$START" >> "$GITHUB_OUTPUT"
+          echo "Записана встреча $START (тип $TYPE_ID)"
+
+      - name: Пересоздание контейнера
+        run: docker compose down && docker compose up -d
+
+      - name: Ожидание готовности API
+        run: timeout 60 bash -c 'until curl -sf http://localhost:8080/api/health >/dev/null; do sleep 2; done'
+
+      - name: Встреча пережила пересоздание контейнера
+        run: |
+          START="${{ steps.book.outputs.start }}"
+          MEETINGS=$(curl -sf http://localhost:8080/api/meetings)
+          FOUND=$(echo "$MEETINGS" | jq --arg s "$START" \
+            '[.[] | select(.start == $s and .guestEmail == "ci@example.com")] | length')
+          if [ "$FOUND" != "1" ]; then
+            echo "записанная встреча не найдена после пересоздания контейнера" >&2
+            exit 1
+          fi
+          TYPES=$(curl -sf http://localhost:8080/api/meeting-types)
+          TYPE_KEPT=$(echo "$TYPES" | jq '[.[] | select(.title == "Docker CI")] | length')
+          if [ "$TYPE_KEPT" != "1" ]; then
+            echo "тип встречи не найден после пересоздания контейнера" >&2
+            exit 1
+          fi
+          echo "OK: Тип и Встреча сохранены в томе app-data"
+
+      # Образ стартует по CMD без аргументов и слушает PORT из окружения —
+      # как этого ожидают хостинги (Railway задаёт свой PORT). Внешней базы нет:
+      # SQLite встроена в приложение, файл создаётся при старте.
+      - name: Запуск образа на нестандартном PORT без внешней базы
+        run: |
+          IMAGE=$(docker compose images -q app)
+          if [ -z "$IMAGE" ]; then
+            echo "не удалось определить образ сервиса app" >&2
+            exit 1
+          fi
+          echo "Образ: $IMAGE"
+          docker compose down
+          docker run -d --name port-test -e PORT=9090 -p 9090:9090 "$IMAGE"
+
+      - name: Ожидание готовности API на PORT=9090
+        run: timeout 60 bash -c 'until curl -sf http://localhost:9090/api/health >/dev/null; do sleep 2; done'
+
+      - name: API отвечает на нестандартном PORT
+        run: |
+          STATUS=$(curl -sf http://localhost:9090/api/health)
+          echo "Ответ: $STATUS"
+          test "$(echo "$STATUS" | jq -r '.status')" = "ok"
+
+      - name: Уборка тестового контейнера
+        if: always()
+        run: docker rm -f port-test

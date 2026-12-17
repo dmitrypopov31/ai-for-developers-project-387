@@ -1,0 +1,27 @@
+# Единый файл окружения: версии инструментов и задачи.
+# Одинаково используется локально (mise run check) и в CI.
+
+[tools]
+node = "24.19.0"
+oxlint = "1.97.0"
+hk = "2.16.0"
+
+[tasks.generate]
+description = "Регенерация OpenAPI из TypeSpec и Fetch SDK из OpenAPI"
+run = "npm run generate"
+
+[tasks.lint]
+description = "Линтер Oxlint по всему репозиторию"
+run = "npm run lint"
+
+[tasks.typecheck]
+description = "Проверка типов TypeScript"
+run = "npm run typecheck"
+
+[tasks.test]
+description = "Тесты Vitest"
+run = "npm run test"
+
+[tasks.check]
+description = "Полная проверка: генерация, линтер, типы, тесты"
+run = "npm run check"

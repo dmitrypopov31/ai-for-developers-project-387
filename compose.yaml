@@ -1,0 +1,13 @@
+services:
+  app:
+    build: .
+    ports:
+      - '8080:8080'
+    environment:
+      DATABASE_PATH: /data/calendar.db
+      STATIC_DIR: /app/frontend/dist
+    volumes:
+      - app-data:/data
+
+volumes:
+  app-data:

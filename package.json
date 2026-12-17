@@ -1,0 +1,27 @@
+{
+  "name": "call-calendar",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Календарь звонков — сервис для бронирования встреч",
+  "engines": {
+    "node": ">=24.19.0 <25",
+    "npm": ">=11.17.0 <12"
+  },
+  "workspaces": [
+    "backend",
+    "frontend",
+    "packages/api",
+    "e2e"
+  ],
+  "scripts": {
+    "generate": "npm run generate --workspace @call-calendar/backend && npm run generate --workspace @call-calendar/api",
+    "lint": "oxlint --deny-warnings",
+    "typecheck": "npm run typecheck --workspace @call-calendar/backend && npm run typecheck --workspace @call-calendar/frontend && npm run typecheck --workspace @call-calendar/e2e",
+    "test": "npm run test --workspaces --if-present",
+    "check": "npm run generate && npm run lint && npm run typecheck && npm run test",
+    "dev:backend": "npm run dev --workspace @call-calendar/backend",
+    "dev:frontend": "npm run dev --workspace @call-calendar/frontend",
+    "build": "npm run build --workspace @call-calendar/frontend"
+  }
+}

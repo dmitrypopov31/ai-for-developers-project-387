@@ -1,0 +1,28 @@
+# Зависимости ставятся в образе из package-lock.json
+**/node_modules
+
+# Git (в worktree .git — это файл-указатель, тоже не нужен в контексте)
+.git
+
+# Собирается внутри образа
+frontend/dist
+
+# Локальная база и артефакты тестов
+*.db
+coverage/
+
+# Секреты и локальные настройки
+.env
+hk.local.pkl
+
+# Не участвуют в сборке образа
+.github
+.agents
+docs
+mise.toml
+hk.pkl
+skills-lock.json
+
+# Мусор ОС и логи
+*.log
+.DS_Store

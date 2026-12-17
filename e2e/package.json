@@ -1,0 +1,19 @@
+{
+  "name": "@call-calendar/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "E2e дым: один сценарий Playwright + Chromium против реального бэкенда и собранного фронтенда",
+  "scripts": {
+    "test": "npm run build --workspace @call-calendar/frontend && playwright test",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@call-calendar/api": "0.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "26.6.12",
+    "typescript": "6.0.3"
+  }
+}
