@@ -203,5 +203,5 @@ jobs:
           elif [ "$LIGHTHOUSE_OUTCOME" = 'success' ]; then
             gh issue comment "$JOURNAL_ISSUE" --body "Аудит прерван после сбора отчёта — ошибка CI на шагах агента или выгрузки: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           else
-            gh issue comment "$JOURNAL_ISSUE" --body "Аудит прерван до проверки — ошибка CI на подготовительных шагах, приложение не запускалось: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            gh issue comment "$JOURNAL_ISSUE" --body "Аудит прерван до сбора отчёта — ошибка CI на подготовительных шагах (зависимости, сборка или подготовка данных): ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           fi
