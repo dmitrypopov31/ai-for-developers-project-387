@@ -37,7 +37,9 @@ jobs:
           git config user.email 'dmitrypopov31@users.noreply.github.com'
           git switch -c "$branch"
           git commit --allow-empty -m "chore: probe AGENT_GITHUB_TOKEN push rights"
-          git push origin "$branch"
+          # PAT передаётся явно в момент push: хелпер gh читает GH_TOKEN
+          # в момент вызова, а не настройки setup-git.
+          GH_TOKEN="$AGENT_GITHUB_TOKEN" git push origin "$branch"
           echo "Push ветки $branch выполнен через AGENT_GITHUB_TOKEN"
 
       - name: Verify and cleanup
