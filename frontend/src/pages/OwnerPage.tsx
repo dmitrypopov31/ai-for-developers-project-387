@@ -152,6 +152,7 @@ export default function OwnerPage() {
               <p>
                 {meeting.guestName}, {meeting.guestEmail}
               </p>
+              <p>Тема: {meeting.topic ?? 'Без темы'}</p>
             </li>
           ))}
         </ul>

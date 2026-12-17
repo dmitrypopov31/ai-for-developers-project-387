@@ -20,6 +20,7 @@ export default function SuccessPanel({ meeting, onAgain }: SuccessPanelProps) {
       <p>
         {meeting.guestName} · {meeting.guestEmail}
       </p>
+      <p>Тема: {meeting.topic ?? 'Без темы'}</p>
       <button type="button" className="bk-primary" onClick={onAgain}>
         Записать ещё
       </button>

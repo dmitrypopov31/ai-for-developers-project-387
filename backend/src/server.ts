@@ -60,7 +60,13 @@ function parseMeetingTypeInput(body: unknown): ParsedInput {
   }
 }
 
-type MeetingInput = { meetingTypeId: number; start: string; guestName: string; guestEmail: string }
+type MeetingInput = {
+  meetingTypeId: number
+  start: string
+  guestName: string
+  guestEmail: string
+  topic: string | null
+}
 type ParsedMeetingInput = { ok: true; value: MeetingInput } | { ok: false; message: string }
 
 const ISO_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
@@ -69,14 +75,18 @@ const SLOT_STEP_MS = SLOT_STEP_MINUTES * MS_PER_MINUTE
 const MAX_GUEST_NAME_LENGTH = 100
 const MIN_EMAIL_LENGTH = 3
 const MAX_EMAIL_LENGTH = 254
+const MAX_TOPIC_LENGTH = 200
 
-/** Валидация тела создания Встречи: идентификатор Типа, полная ISO 8601 UTC-метка, имя и email. */
+/** Валидация тела создания Встречи: идентификатор Типа, полная ISO 8601 UTC-метка, имя, email и тема. */
 function parseCreateMeetingInput(body: unknown): ParsedMeetingInput {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     return { ok: false, message: 'Тело запроса должно быть JSON-объектом' }
   }
 
-  const { meetingTypeId, start, guestName, guestEmail, ...extra } = body as Record<string, unknown>
+  const { meetingTypeId, start, guestName, guestEmail, topic, ...extra } = body as Record<
+    string,
+    unknown
+  >
   const extraFields = Object.keys(extra)
   if (extraFields.length > 0) {
     return { ok: false, message: `Тело запроса содержит недопустимые поля: ${extraFields.join(', ')}` }
@@ -110,7 +120,21 @@ function parseCreateMeetingInput(body: unknown): ParsedMeetingInput {
     return { ok: false, message: 'Email гостя имеет некорректный формат' }
   }
 
-  return { ok: true, value: { meetingTypeId, start, guestName, guestEmail } }
+  let parsedTopic: string | null = null
+  if (topic !== undefined) {
+    if (typeof topic !== 'string') {
+      return { ok: false, message: 'Тема встречи должна быть строкой' }
+    }
+    if (/[\r\n\u2028\u2029]/.test(topic)) {
+      return { ok: false, message: 'Тема встречи должна быть одной строкой без переносов строк' }
+    }
+    if (topic.length > MAX_TOPIC_LENGTH) {
+      return { ok: false, message: 'Тема встречи не должна превышать 200 символов' }
+    }
+    parsedTopic = topic.trim() === '' ? null : topic
+  }
+
+  return { ok: true, value: { meetingTypeId, start, guestName, guestEmail, topic: parsedTopic } }
 }
 
 const utcDayStart = (date: Date): number =>
@@ -229,6 +253,7 @@ export function buildServer(deps: Partial<ServerDeps> = {}): FastifyInstance {
       end: endIso,
       guestName: input.guestName,
       guestEmail: input.guestEmail,
+      topic: input.topic,
     })
     if (created === null) {
       return await reply.code(409).send({ message: 'Это время уже занято' })
@@ -241,6 +266,7 @@ export function buildServer(deps: Partial<ServerDeps> = {}): FastifyInstance {
       end: endIso,
       guestName: input.guestName,
       guestEmail: input.guestEmail,
+      topic: created.topic,
     })
   })
 

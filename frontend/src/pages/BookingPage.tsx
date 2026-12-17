@@ -76,15 +76,17 @@ export default function BookingPage() {
     setAlert(null)
   }
 
-  const submitBooking = async (guestName: string, guestEmail: string) => {
+  const submitBooking = async (guestName: string, guestEmail: string, topic: string) => {
     if (selectedType === null || selectedSlot === null) return
 
+    const trimmedTopic = topic.trim()
     const { data, error, response } = await createMeeting({
       body: {
         meetingTypeId: selectedType.id,
         start: selectedSlot,
         guestName,
         guestEmail,
+        ...(trimmedTopic !== '' ? { topic: trimmedTopic } : {}),
       },
     })
 

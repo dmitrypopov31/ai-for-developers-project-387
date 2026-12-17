@@ -78,6 +78,9 @@ namespace CallCalendar {
     end: utcDateTime;
     guestName: string;
     guestEmail: string;
+
+    /** Тема Встречи от Гостя; null, если тема не указана. */
+    topic: string | null;
   }
 
   /** Тело создания Встречи. Длительность и `end` сервер берёт из Типа встречи, а не из запроса. */
@@ -94,6 +97,10 @@ namespace CallCalendar {
     @minLength(3)
     @maxLength(254)
     guestEmail: string;
+
+    /** Необязательная тема Встречи: одна строка до 200 символов. */
+    @maxLength(200)
+    topic?: string;
   }
 
   /** 400 — неразобранный запрос. */
