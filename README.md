@@ -226,6 +226,14 @@ Workflow `opencode-audit` (`.github/workflows/opencode-audit.yml`) ежедне�
 - **Недоступность приложения** отмечается отдельным комментарием в журнале — это не результат «находок нет».
 - Один аудитор: общая группа `concurrency` для ручного и планового запуска, тайм-аут прогона — 30 минут, шаг модели — 10 минут.
 
+#### Проверено на практике
+
+- Успешный прогон (реальный аудит): [run 50064833788](https://github.com/dmitrypopov31/ai-for-developers-project-387/actions/runs/50064833788) — приложение поднято из коммита `5977e6d`, Lighthouse: performance 0.95, accessibility 1.00, best-practices 1.00, seo 0.82. Артефакт `lighthouse-report-50064833788` и вывод `audit-summary-50064833788` — на странице прогона.
+- Вывод агента: [комментарий в журнале #11](https://github.com/dmitrypopov31/ai-for-developers-project-387/issues/11#issuecomment-7807629378).
+- Созданные issue по реальным находкам (все с маркерами дедупликации и меткой `needs-triage`): [#13 meta description](https://github.com/dmitrypopov31/ai-for-developers-project-387/issues/13), [#14 robots.txt](https://github.com/dmitrypopov31/ai-for-developers-project-387/issues/14), [#15 CLS](https://github.com/dmitrypopov31/ai-for-developers-project-387/issues/15) (плюс [#16–#18](https://github.com/dmitrypopov31/ai-for-developers-project-387/issues/18) из второго прогона — другие находки, пропущенные первым из-за лимита 3 issue за прогон).
+- Повторные запуски без дублей: [второй прогон](https://github.com/dmitrypopov31/ai-for-developers-project-387/actions/runs/50065223452) не создал копий #13–#15 (дедуп по маркерам сработал), [третий прогон](https://github.com/dmitrypopov31/ai-for-developers-project-387/actions/runs/50065739020) не создал ни одного нового issue и не добавил дубликат-комментарий в журнал — повтор без новых сведений молчит.
+- Учебный режим (`training`) встроен в ручной запуск и помечает issue префиксом «[учебный]» и меткой `training`; в прогонке не понадобился — реальные находки нашлись с первого раза.
+
 ---
 
 <details>
